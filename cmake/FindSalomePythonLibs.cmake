@@ -40,17 +40,72 @@ IF(WIN32 AND NOT MINGW)
   SET(PYTHON_INCLUDE_DIR "${PYTHON_ROOT_DIR}/include")
 ENDIF()
 IF(APPLE)
-  FIND_PROGRAM(PYTHON_CONFIG_EXECUTABLE python-config)
-  IF(NOT PYTHON_CONFIG_EXECUTABLE)
-    MESSAGE(SEND_ERROR "python-config executable not found, but python is required.")
+  SET(_python_xy "${PYTHON_VERSION_MAJOR}.${PYTHON_VERSION_MINOR}")
+  # python-config of the detected interpreter first (PYTHON_ROOT_DIR, then the
+  # directory of PYTHON_EXECUTABLE), not one of another Python found in PATH
+  SET(_python_config_hints)
+  IF(PYTHON_ROOT_DIR)
+    LIST(APPEND _python_config_hints "${PYTHON_ROOT_DIR}/bin")
   ENDIF()
-  EXECUTE_PROCESS(COMMAND ${PYTHON_CONFIG_EXECUTABLE} --prefix OUTPUT_VARIABLE python_prefix OUTPUT_STRIP_TRAILING_WHITESPACE)
-  SET(PYTHON_INCLUDE_DIR ${python_prefix}/include/python${PYTHON_VERSION_MAJOR}.${PYTHON_VERSION_MINOR})
-  SET(PYTHON_LIBRARY ${python_prefix}/lib/libpython${PYTHON_VERSION_MAJOR}.${PYTHON_VERSION_MINOR}${CMAKE_SHARED_LIBRARY_SUFFIX})
-  SET(PYTHON_MAJOR_VERSION ${PYTHON_VERSION_MAJOR})
-  SET(PYTHON_MINOR_VERSION ${PYTHON_VERSION_MINOR})
-  MESSAGE(STATUS "Python libraries: ${PYTHON_LIBRARY}")
-  MESSAGE(STATUS "Python include dir: ${PYTHON_INCLUDE_DIR}")
+  IF(PYTHON_EXECUTABLE)
+    GET_FILENAME_COMPONENT(_python_exe_dir "${PYTHON_EXECUTABLE}" DIRECTORY)
+    LIST(APPEND _python_config_hints "${_python_exe_dir}")
+  ENDIF()
+  FIND_PROGRAM(PYTHON_CONFIG_EXECUTABLE
+    NAMES python${_python_xy}-config python${PYTHON_VERSION_MAJOR}-config
+    HINTS ${_python_config_hints})
+
+  # On macOS python-config is a Python script whose first line is the absolute
+  # path of the interpreter at install time: if this path no longer exists
+  # (moved or renamed installation) or the interpreter does not start, it
+  # prints nothing. The error was ignored and the include directory and the
+  # library were computed from an empty prefix (/include/python3.X).
+  SET(python_prefix)
+  SET(_python_prefix_from)
+  IF(PYTHON_CONFIG_EXECUTABLE)
+    EXECUTE_PROCESS(COMMAND ${PYTHON_CONFIG_EXECUTABLE} --prefix
+                    OUTPUT_VARIABLE python_prefix
+                    ERROR_VARIABLE _python_config_error
+                    RESULT_VARIABLE _python_config_result
+                    OUTPUT_STRIP_TRAILING_WHITESPACE
+                    ERROR_STRIP_TRAILING_WHITESPACE)
+    IF(NOT _python_config_result EQUAL 0 OR NOT IS_DIRECTORY "${python_prefix}")
+      MESSAGE(WARNING "\"${PYTHON_CONFIG_EXECUTABLE} --prefix\" failed "
+                      "(${_python_config_result}): '${python_prefix}' ${_python_config_error}")
+      SET(python_prefix)
+    ELSE()
+      SET(_python_prefix_from "${PYTHON_CONFIG_EXECUTABLE}")
+    ENDIF()
+  ENDIF()
+  # same value, asked to the detected interpreter
+  IF(NOT python_prefix AND PYTHON_EXECUTABLE)
+    EXECUTE_PROCESS(COMMAND ${PYTHON_EXECUTABLE} -c "import sysconfig; print(sysconfig.get_config_var('prefix'))"
+                    OUTPUT_VARIABLE python_prefix
+                    RESULT_VARIABLE _python_config_result
+                    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    IF(NOT _python_config_result EQUAL 0 OR NOT IS_DIRECTORY "${python_prefix}")
+      SET(python_prefix)
+    ELSE()
+      SET(_python_prefix_from "${PYTHON_EXECUTABLE}")
+    ENDIF()
+  ENDIF()
+  IF(NOT python_prefix AND IS_DIRECTORY "${PYTHON_ROOT_DIR}")
+    SET(python_prefix "${PYTHON_ROOT_DIR}")
+    SET(_python_prefix_from "PYTHON_ROOT_DIR")
+  ENDIF()
+
+  IF(NOT python_prefix)
+    MESSAGE(SEND_ERROR "Python prefix not found (python${_python_xy}-config, "
+                       "PYTHON_EXECUTABLE, PYTHON_ROOT_DIR), but python is required.")
+  ELSE()
+    SET(PYTHON_INCLUDE_DIR ${python_prefix}/include/python${_python_xy})
+    SET(PYTHON_LIBRARY ${python_prefix}/lib/libpython${_python_xy}${CMAKE_SHARED_LIBRARY_SUFFIX})
+    SET(PYTHON_MAJOR_VERSION ${PYTHON_VERSION_MAJOR})
+    SET(PYTHON_MINOR_VERSION ${PYTHON_VERSION_MINOR})
+    MESSAGE(STATUS "Python prefix: ${python_prefix} (from ${_python_prefix_from})")
+    MESSAGE(STATUS "Python libraries: ${PYTHON_LIBRARY}")
+    MESSAGE(STATUS "Python include dir: ${PYTHON_INCLUDE_DIR}")
+  ENDIF()
 ENDIF()
 
 SALOME_FIND_PACKAGE_AND_DETECT_CONFLICTS(PythonLibs PYTHON_INCLUDE_DIR 2)
